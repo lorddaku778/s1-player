@@ -8,7 +8,10 @@ import android.content.Intent;
 import android.media.AudioAttributes;
 import android.content.SharedPreferences;
 import android.media.AudioManager;
+import android.media.MediaMetadata;
 import android.media.MediaPlayer;
+import android.media.session.MediaSession;
+import android.media.session.PlaybackState;
 import android.media.audiofx.BassBoost;
 import android.media.audiofx.Equalizer;
 import android.media.audiofx.LoudnessEnhancer;
@@ -51,9 +54,57 @@ public class PlayerService extends Service {
     private BassBoost bass;
     private LoudnessEnhancer loud;
 
+    // ---- media session: lets other apps (the Dynamic Island) see and control playback
+    private MediaSession session;
+    private String metaTitle = "", metaArtist = "";
+    private int metaIndex = -2;
+
     @Override public void onCreate() {
         super.onCreate();
         initEffects();
+        try {
+            session = new MediaSession(this, "S1 Player");
+            session.setCallback(new MediaSession.Callback() {
+                @Override public void onPlay() { if (!isPlaying()) toggle(); }
+                @Override public void onPause() { if (isPlaying()) toggle(); }
+                @Override public void onSkipToNext() { next(); }
+                @Override public void onSkipToPrevious() { prev(); }
+            });
+            session.setActive(true);
+        } catch (Throwable t) { session = null; }
+    }
+
+    /** The screen tells us the proper title and artist for the current song. */
+    void setMeta(String t, String a) {
+        metaTitle = t == null ? "" : t;
+        metaArtist = a == null ? "" : a;
+        metaIndex = index;
+        updateSession();
+    }
+
+    private void updateSession() {
+        if (session == null) return;
+        try {
+            String t = metaTitle, a = metaArtist;
+            if (metaIndex != index) {
+                t = title();
+                int dot = t.lastIndexOf('.');
+                if (dot > 0) t = t.substring(0, dot);
+                a = "";
+            }
+            session.setMetadata(new MediaMetadata.Builder()
+                    .putString(MediaMetadata.METADATA_KEY_TITLE, t)
+                    .putString(MediaMetadata.METADATA_KEY_ARTIST, a)
+                    .putLong(MediaMetadata.METADATA_KEY_DURATION, duration())
+                    .build());
+            session.setPlaybackState(new PlaybackState.Builder()
+                    .setActions(PlaybackState.ACTION_PLAY | PlaybackState.ACTION_PAUSE
+                            | PlaybackState.ACTION_PLAY_PAUSE | PlaybackState.ACTION_SKIP_TO_NEXT
+                            | PlaybackState.ACTION_SKIP_TO_PREVIOUS)
+                    .setState(isPlaying() ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_PAUSED,
+                            position(), 1f)
+                    .build());
+        } catch (Throwable ignored) { }
     }
 
     private void initEffects() {
@@ -160,7 +211,10 @@ public class PlayerService extends Service {
 
     void setListener(Listener l) { listener = l; }
 
-    private void changed() { if (listener != null) listener.onChanged(); }
+    private void changed() {
+        updateSession();
+        if (listener != null) listener.onChanged();
+    }
 
     void setQueue(List<File> files) {
         queue.clear();
@@ -255,6 +309,7 @@ public class PlayerService extends Service {
     }
 
     @Override public void onDestroy() {
+        try { if (session != null) session.release(); } catch (Throwable ignored) { }
         release();
         try { if (virt != null) virt.release(); } catch (Exception ignored) { }
         try { if (eq != null) eq.release(); } catch (Exception ignored) { }
