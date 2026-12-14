@@ -825,6 +825,7 @@ public class PlayerActivity extends Activity implements PlayerService.Listener {
             File f = files.get(idx);
             title.setText(titleOf(f));
             artist.setText(artistOf(f));
+            svc.setMeta(titleOf(f), artistOf(f));
             if (!f.getAbsolutePath().equals(artFor)) {
                 artFor = f.getAbsolutePath();
                 loadArt(f);
